@@ -1,6 +1,11 @@
-import { useState } from "react";
+"use client";
+
+import { useState, useRef, useEffect, useCallback, FormEvent } from "react";
 
 const FONT_NAME = "Sora";
+
+// ── Types ─────────────────────────────────────────────────────
+type Message = { role: "user" | "assistant"; content: string };
 
 // ── i18n ──────────────────────────────────────────────────────
 const i18n = {
@@ -15,10 +20,6 @@ const i18n = {
     darkMode: "Dark mode",
     lightMode: "Light mode",
     placeholder: "Ask Diyor anything about studying abroad...",
-    university: "University",
-    minIelts: "Minimum IELTS",
-    source: "Source",
-    lastVerified: "Last verified",
     conversations: [
       { id: 1, title: "IELTS requirements for Manchester" },
       { id: 2, title: "Warwick vs Leeds for engineering" },
@@ -30,36 +31,6 @@ const i18n = {
       "Compare scholarships at Warwick vs Manchester",
       "Cheapest engineering programs in Germany",
       "How do I get a UK student visa?",
-    ],
-    messages: [
-      {
-        role: "user",
-        text: "What IELTS score do I need for the University of Manchester?",
-      },
-      {
-        role: "assistant",
-        text: "Great question! The University of Manchester has specific English language requirements that vary slightly by programme. Here's a summary of their general requirements:",
-        card: {
-          university: "University of Manchester",
-          ielts: "6.5 overall (no band below 6.0)",
-          source: "Manchester admissions page",
-          verified: "March 2026",
-        },
-      },
-      {
-        role: "user",
-        text: "What about Leeds?",
-      },
-      {
-        role: "assistant",
-        text: "The University of Leeds also has clear IELTS requirements. They tend to be slightly more flexible depending on the faculty. Here are the details:",
-        card: {
-          university: "University of Leeds",
-          ielts: "6.0 overall (no band below 5.5)",
-          source: "Leeds admissions page",
-          verified: "March 2026",
-        },
-      },
     ],
   },
   ru: {
@@ -73,10 +44,6 @@ const i18n = {
     darkMode: "Тёмная тема",
     lightMode: "Светлая тема",
     placeholder: "Спросите Диёра о поступлении за рубеж...",
-    university: "Университет",
-    minIelts: "Минимальный IELTS",
-    source: "Источник",
-    lastVerified: "Проверено",
     conversations: [
       { id: 1, title: "Требования IELTS для Манчестера" },
       { id: 2, title: "Уорик или Лидс для инженерии" },
@@ -89,41 +56,11 @@ const i18n = {
       "Самые доступные инженерные программы в Германии",
       "Как получить студенческую визу в Великобританию?",
     ],
-    messages: [
-      {
-        role: "user",
-        text: "Какой балл IELTS нужен для Университета Манчестера?",
-      },
-      {
-        role: "assistant",
-        text: "Отличный вопрос! Университет Манчестера имеет определённые требования к английскому языку, которые немного различаются в зависимости от программы. Вот общие требования:",
-        card: {
-          university: "Университет Манчестера",
-          ielts: "6.5 общий (не ниже 6.0 по каждому разделу)",
-          source: "Страница приёма Манчестера",
-          verified: "Март 2026",
-        },
-      },
-      {
-        role: "user",
-        text: "А что насчёт Лидса?",
-      },
-      {
-        role: "assistant",
-        text: "Университет Лидса также имеет чёткие требования к IELTS. Они, как правило, немного гибче в зависимости от факультета. Вот подробности:",
-        card: {
-          university: "Университет Лидса",
-          ielts: "6.0 общий (не ниже 5.5 по каждому разделу)",
-          source: "Страница приёма Лидса",
-          verified: "Март 2026",
-        },
-      },
-    ],
   },
 };
 
 // ── Color tokens ──────────────────────────────────────────────
-const t = (dark) => ({
+const t = (dark: boolean) => ({
   bg: dark ? "#1A1A18" : "#FAFAF5",
   sidebarBg: dark ? "#222220" : "#F5F4EF",
   sidebarBorder: dark ? "#333330" : "#E8E8DC",
@@ -146,6 +83,36 @@ const t = (dark) => ({
   overlay: dark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.2)",
   btnBorder: dark ? "#444440" : "#D8D8CC",
 });
+
+type Colors = ReturnType<typeof t>;
+type Lang = typeof i18n.en;
+
+// ── Markdown helper ───────────────────────────────────────────
+function renderMarkdown(text: string) {
+  const paragraphs = text.split(/\n\n/);
+  return paragraphs.map((paragraph, i) => {
+    const withBold = paragraph.split(/\*\*(.*?)\*\*/g).map((segment, j) =>
+      j % 2 === 1 ? <strong key={j}>{segment}</strong> : segment
+    );
+    const withBreaks: React.ReactNode[] = [];
+    withBold.forEach((node, j) => {
+      if (typeof node === "string") {
+        const lines = node.split("\n");
+        lines.forEach((line, k) => {
+          if (k > 0) withBreaks.push(<br key={`br-${j}-${k}`} />);
+          withBreaks.push(line);
+        });
+      } else {
+        withBreaks.push(node);
+      }
+    });
+    return (
+      <p key={i} className={i > 0 ? "mt-2" : ""}>
+        {withBreaks}
+      </p>
+    );
+  });
+}
 
 // ── Icons ─────────────────────────────────────────────────────
 function SunIcon() {
@@ -175,7 +142,7 @@ function GlobeIcon() {
 }
 
 // ── Toggle buttons ────────────────────────────────────────────
-function DarkModeToggle({ dark, onToggle, c, L }) {
+function DarkModeToggle({ dark, onToggle, c, L }: { dark: boolean; onToggle: () => void; c: Colors; L: Lang }) {
   return (
     <button
       onClick={onToggle}
@@ -190,7 +157,7 @@ function DarkModeToggle({ dark, onToggle, c, L }) {
   );
 }
 
-function LangToggle({ lang, onToggle, c }) {
+function LangToggle({ lang, onToggle, c }: { lang: string; onToggle: () => void; c: Colors }) {
   return (
     <button
       onClick={onToggle}
@@ -205,7 +172,7 @@ function LangToggle({ lang, onToggle, c }) {
   );
 }
 
-// ── Components ────────────────────────────────────────────────
+// ── Sub-components ────────────────────────────────────────────
 function DiyorAvatar() {
   return (
     <div className="w-8 h-8 rounded-full bg-[#2A9D8F] flex items-center justify-center shrink-0">
@@ -214,46 +181,46 @@ function DiyorAvatar() {
   );
 }
 
-function InfoCard({ card, c, L }) {
+function TypingIndicator({ c }: { c: Colors }) {
   return (
-    <div className="mt-3 rounded-xl p-4" style={{ backgroundColor: c.infoBg, borderWidth: 1, borderStyle: "solid", borderColor: c.infoBorder }}>
-      <table className="w-full text-sm">
-        <tbody>
-          <tr>
-            <td className="pr-4 py-1.5 align-top whitespace-nowrap" style={{ color: c.textMuted }}>
-              {L.university}
-            </td>
-            <td className="py-1.5 font-medium" style={{ color: c.text }}>
-              {card.university}
-            </td>
-          </tr>
-          <tr>
-            <td className="pr-4 py-1.5 align-top whitespace-nowrap" style={{ color: c.textMuted }}>
-              {L.minIelts}
-            </td>
-            <td className="py-1.5 font-medium" style={{ color: c.text }}>{card.ielts}</td>
-          </tr>
-          <tr>
-            <td className="pr-4 py-1.5 align-top whitespace-nowrap" style={{ color: c.textMuted }}>
-              {L.source}
-            </td>
-            <td className="py-1.5 text-[#2A9D8F] underline underline-offset-2">
-              {card.source}
-            </td>
-          </tr>
-          <tr>
-            <td className="pr-4 py-1.5 align-top whitespace-nowrap" style={{ color: c.textMuted }}>
-              {L.lastVerified}
-            </td>
-            <td className="py-1.5" style={{ color: c.textMuted }}>{card.verified}</td>
-          </tr>
-        </tbody>
-      </table>
+    <div className="flex gap-3 items-start">
+      <DiyorAvatar />
+      <div
+        className="px-5 py-4 rounded-2xl rounded-bl-md shadow-sm"
+        style={{
+          backgroundColor: c.cardBg,
+          borderWidth: 1,
+          borderStyle: "solid",
+          borderColor: c.cardBorder,
+        }}
+      >
+        <div className="flex gap-1.5 items-center py-1">
+          {[0, 1, 2].map((i) => (
+            <span
+              key={i}
+              className="w-2 h-2 rounded-full animate-bounce"
+              style={{
+                backgroundColor: c.textMuted,
+                animationDelay: `${i * 0.15}s`,
+                animationDuration: "0.6s",
+              }}
+            />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
 
-function WelcomeState({ c, L }) {
+function WelcomeState({
+  c,
+  L,
+  onSuggestionClick,
+}: {
+  c: Colors;
+  L: Lang;
+  onSuggestionClick: (text: string) => void;
+}) {
   return (
     <div className="flex-1 flex items-center justify-center px-4">
       <div className="max-w-lg w-full text-center">
@@ -267,6 +234,7 @@ function WelcomeState({ c, L }) {
           {L.suggestions.map((s) => (
             <button
               key={s}
+              onClick={() => onSuggestionClick(s)}
               className="text-left text-sm px-4 py-3 rounded-xl transition-colors cursor-pointer"
               style={{
                 backgroundColor: c.chipBg,
@@ -293,18 +261,32 @@ function WelcomeState({ c, L }) {
   );
 }
 
-function ChatMessages({ c, L }) {
+function ChatMessages({
+  messages,
+  isStreaming,
+  c,
+}: {
+  messages: Message[];
+  isStreaming: boolean;
+  c: Colors;
+}) {
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, isStreaming]);
+
   return (
     <div className="flex-1 overflow-y-auto px-4 md:px-8 py-8">
       <div className="max-w-2xl mx-auto flex flex-col gap-5">
-        {L.messages.map((msg, i) =>
+        {messages.map((msg, i) =>
           msg.role === "user" ? (
             <div key={i} className="flex justify-end">
               <div
                 className="px-5 py-4 rounded-2xl rounded-br-md max-w-md text-base leading-relaxed"
                 style={{ backgroundColor: c.userBubble, color: c.text }}
               >
-                {msg.text}
+                {msg.content}
               </div>
             </div>
           ) : (
@@ -319,27 +301,51 @@ function ChatMessages({ c, L }) {
                   borderColor: c.cardBorder,
                 }}
               >
-                <p className="text-base leading-relaxed" style={{ color: c.text }}>
-                  {msg.text}
-                </p>
-                {msg.card && <InfoCard card={msg.card} c={c} L={L} />}
+                <div className="text-base leading-relaxed" style={{ color: c.text }}>
+                  {renderMarkdown(msg.content)}
+                </div>
               </div>
             </div>
           )
         )}
+        {isStreaming && <TypingIndicator c={c} />}
+        <div ref={bottomRef} />
       </div>
     </div>
   );
 }
 
-function ChatInput({ c, L }) {
+function ChatInput({
+  c,
+  L,
+  onSend,
+  disabled,
+}: {
+  c: Colors;
+  L: Lang;
+  onSend: (text: string) => void;
+  disabled: boolean;
+}) {
+  const [input, setInput] = useState("");
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = input.trim();
+    if (!trimmed || disabled) return;
+    onSend(trimmed);
+    setInput("");
+  };
+
   return (
     <div className="px-4 md:px-8 py-4" style={{ borderTop: `1px solid ${c.cardBorder}`, backgroundColor: c.bg }}>
-      <div className="max-w-2xl mx-auto flex items-center gap-3">
+      <form onSubmit={handleSubmit} className="max-w-2xl mx-auto flex items-center gap-3">
         <input
           type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
           placeholder={L.placeholder}
-          className="flex-1 rounded-xl px-4 py-3 text-base focus:outline-none focus:ring-1 focus:ring-[#2A9D8F] transition-colors"
+          disabled={disabled}
+          className="flex-1 rounded-xl px-4 py-3 text-base focus:outline-none focus:ring-1 focus:ring-[#2A9D8F] transition-colors disabled:opacity-50"
           style={{
             backgroundColor: c.inputBg,
             borderWidth: 1,
@@ -347,9 +353,12 @@ function ChatInput({ c, L }) {
             borderColor: c.inputBorder,
             color: c.text,
           }}
-          readOnly
         />
-        <button className="bg-[#2A9D8F] hover:bg-[#238478] text-white p-3 rounded-xl transition-colors cursor-pointer shrink-0">
+        <button
+          type="submit"
+          disabled={disabled || !input.trim()}
+          className="bg-[#2A9D8F] hover:bg-[#238478] text-white p-3 rounded-xl transition-colors cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
           <svg
             xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 24 24"
@@ -363,15 +372,38 @@ function ChatInput({ c, L }) {
             <path d="M5 12h14M12 5l7 7-7 7" />
           </svg>
         </button>
-      </div>
+      </form>
     </div>
   );
 }
 
-function Sidebar({ activeChat, onSelectChat, onNewChat, open, onClose, dark, onToggleDark, lang, onToggleLang, c, L }) {
+function Sidebar({
+  activeChat,
+  onSelectChat,
+  onNewChat,
+  open,
+  onClose,
+  dark,
+  onToggleDark,
+  lang,
+  onToggleLang,
+  c,
+  L,
+}: {
+  activeChat: number | null;
+  onSelectChat: (id: number) => void;
+  onNewChat: () => void;
+  open: boolean;
+  onClose: () => void;
+  dark: boolean;
+  onToggleDark: () => void;
+  lang: string;
+  onToggleLang: () => void;
+  c: Colors;
+  L: Lang;
+}) {
   return (
     <>
-      {/* Mobile overlay */}
       {open && (
         <div
           className="fixed inset-0 z-30 md:hidden"
@@ -393,14 +425,12 @@ function Sidebar({ activeChat, onSelectChat, onNewChat, open, onClose, dark, onT
           borderRight: `1px solid ${c.sidebarBorder}`,
         }}
       >
-        {/* Logo */}
         <div className="px-5 pt-6 pb-2">
           <span className="text-2xl font-semibold tracking-tight" style={{ color: c.text }}>
             diyor
           </span>
         </div>
 
-        {/* New chat button */}
         <div className="px-4 py-3">
           <button
             onClick={onNewChat}
@@ -430,7 +460,6 @@ function Sidebar({ activeChat, onSelectChat, onNewChat, open, onClose, dark, onT
           </button>
         </div>
 
-        {/* Conversation list */}
         <nav className="flex-1 overflow-y-auto px-3 py-1">
           <p className="text-xs uppercase tracking-wider px-2 mb-2" style={{ color: c.textSubtle }}>
             {L.recent}
@@ -457,7 +486,6 @@ function Sidebar({ activeChat, onSelectChat, onNewChat, open, onClose, dark, onT
           ))}
         </nav>
 
-        {/* Bottom links */}
         <div className="px-4 py-4 flex flex-col gap-1" style={{ borderTop: `1px solid ${c.sidebarBorder}` }}>
           <LangToggle lang={lang} onToggle={onToggleLang} c={c} />
           <DarkModeToggle dark={dark} onToggle={onToggleDark} c={c} L={L} />
@@ -488,18 +516,87 @@ function Sidebar({ activeChat, onSelectChat, onNewChat, open, onClose, dark, onT
   );
 }
 
-export default function DiyorPrototype() {
-  const [activeChat, setActiveChat] = useState(null);
+// ── Main component ────────────────────────────────────────────
+export default function Chat() {
+  const [activeChat, setActiveChat] = useState<number | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dark, setDark] = useState(false);
-  const [lang, setLang] = useState("en");
+  const [lang, setLang] = useState<"en" | "ru">("en");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
 
   const c = t(dark);
   const L = i18n[lang];
 
+  const sendMessage = useCallback(
+    async (text: string) => {
+      const userMsg: Message = { role: "user", content: text };
+      const updatedMessages = [...messages, userMsg];
+      setMessages(updatedMessages);
+      setIsLoading(true);
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: updatedMessages }),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(
+            errData.error ||
+              "Diyor is having trouble connecting right now. Please try again."
+          );
+        }
+
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        let assistantContent = "";
+
+        setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          assistantContent += decoder.decode(value, { stream: true });
+          setMessages((prev) => {
+            const updated = [...prev];
+            updated[updated.length - 1] = {
+              role: "assistant",
+              content: assistantContent,
+            };
+            return updated;
+          });
+        }
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Diyor is having trouble connecting right now. Please try again.";
+        setMessages((prev) => [
+          ...prev,
+          { role: "assistant", content: message },
+        ]);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [messages]
+  );
+
+  const handleNewChat = () => {
+    setActiveChat(null);
+    setMessages([]);
+    setSidebarOpen(false);
+  };
+
+  const showTyping =
+    isLoading &&
+    (messages.length === 0 || messages[messages.length - 1].role === "user");
+
   return (
     <>
-      {/* Google Font */}
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=${FONT_NAME}:wght@300;400;500;600;700&display=swap');
         *, *::before, *::after {
@@ -518,17 +615,13 @@ export default function DiyorPrototype() {
         className="h-screen flex text-base animate-[fadeIn_0.4s_ease-out] transition-colors duration-200"
         style={{ backgroundColor: c.bg, color: c.text }}
       >
-        {/* Sidebar */}
         <Sidebar
           activeChat={activeChat}
           onSelectChat={(id) => {
             setActiveChat(id);
             setSidebarOpen(false);
           }}
-          onNewChat={() => {
-            setActiveChat(null);
-            setSidebarOpen(false);
-          }}
+          onNewChat={handleNewChat}
           open={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           dark={dark}
@@ -539,9 +632,7 @@ export default function DiyorPrototype() {
           L={L}
         />
 
-        {/* Main area */}
         <main className="flex-1 flex flex-col min-w-0">
-          {/* Mobile header */}
           <div
             className="md:hidden flex items-center justify-between px-4 py-3"
             style={{ borderBottom: `1px solid ${c.cardBorder}` }}
@@ -596,11 +687,13 @@ export default function DiyorPrototype() {
             </div>
           </div>
 
-          {/* Content */}
-          {activeChat ? <ChatMessages c={c} L={L} /> : <WelcomeState c={c} L={L} />}
+          {messages.length > 0 ? (
+            <ChatMessages messages={messages} isStreaming={showTyping} c={c} />
+          ) : (
+            <WelcomeState c={c} L={L} onSuggestionClick={sendMessage} />
+          )}
 
-          {/* Input bar */}
-          <ChatInput c={c} L={L} />
+          <ChatInput c={c} L={L} onSend={sendMessage} disabled={isLoading} />
         </main>
       </div>
     </>
